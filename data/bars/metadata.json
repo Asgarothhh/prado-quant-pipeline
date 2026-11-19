@@ -1,0 +1,13 @@
+{
+    "instrument": "ES",
+    "multiplier": 50.0,
+    "threshold_usd": 2025744624.1111112,
+    "target_bars_per_day": 50,
+    "include_partial": false,
+    "number_of_trades": 5454950,
+    "number_of_bars": 899,
+    "first_trade": "2013-09-01 17:00:00.083000",
+    "last_trade": "2013-09-20 16:14:59.251000",
+    "average_daily_turnover": 101287231205.55556,
+    "schema_columns": 11
+}
