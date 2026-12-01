@@ -22,8 +22,8 @@ from typing import Any, Protocol, Union, cast
 import numpy as np
 from scipy.stats import kurtosis, skew
 
-from src.pbo import PBOResult, probability_of_backtest_overfitting
-from src.stats import deflated_sharpe_ratio, sharpe_ratio
+from .pbo import PBOResult, probability_of_backtest_overfitting
+from .stats import deflated_sharpe_ratio, sharpe_ratio
 
 __all__ = ["TrialRecord", "TrialRegistry"]
 
@@ -36,9 +36,13 @@ class PolarsSeriesLike(Protocol):
 
     dtype: Any
 
-    def null_count(self) -> int: ...
+    def null_count(self) -> int:
+        """Return the number of missing entries in the return series."""
+        ...
 
-    def to_numpy(self) -> np.ndarray: ...
+    def to_numpy(self) -> np.ndarray:
+        """Return the underlying one-dimensional observations in row order as a NumPy array."""
+        ...
 
 
 ReturnsInput = Union[np.ndarray, Sequence[float], PolarsSeriesLike]

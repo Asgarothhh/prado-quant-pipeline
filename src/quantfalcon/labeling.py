@@ -28,7 +28,7 @@ import numpy as np
 import polars as pl
 from numba import prange
 
-from src.jit import jit, pjit
+from .jit import jit, pjit
 
 __all__ = [
     "get_daily_vol",
@@ -555,6 +555,8 @@ def get_bins(
         )
 
     valid_t1 = t1_ns_all != _INT64_MIN
+    if np.any(valid_t1 & (t1_ns_all < event_ns_all)):
+        raise ValueError("t1 must not precede the event start.")
     event_ns = event_ns_all[valid_t1]
     t1_ns = t1_ns_all[valid_t1]
     rows = np.flatnonzero(valid_t1)
@@ -562,6 +564,7 @@ def get_bins(
         start_pos = np.searchsorted(grid, event_ns, side="left")
         end_pos = np.searchsorted(grid, t1_ns, side="right") - 1
         valid = (start_pos < grid.size) & (end_pos >= 0) & (end_pos < grid.size)
+        valid &= end_pos >= start_pos
         valid &= t1_ns <= grid[-1] if grid.size else False
         if grid.size:
             safe_start = np.minimum(start_pos, grid.size - 1)

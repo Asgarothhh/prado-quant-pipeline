@@ -34,8 +34,8 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 
-from src.fit import fit_model
-from src.jit import jit
+from .fit import fit_model
+from .jit import jit
 
 __all__ = [
     "Estimator",
@@ -47,14 +47,19 @@ __all__ = [
 ]
 
 Scorer = Callable[..., float]
+FoldWeights = Callable[[npt.NDArray[np.intp], npt.NDArray[np.intp]], tuple[Any, Any]]
 
 
 class Estimator(Protocol):
     """Minimal estimator protocol used by MDA and SFI."""
 
-    def fit(self, X: Any, y: Any, sample_weight: Any = None) -> Any: ...
+    def fit(self, X: Any, y: Any, sample_weight: Any = None) -> Any:
+        """Fit on the supplied feature matrix, labels and optional row weights."""
+        ...
 
-    def predict(self, X: Any) -> Any: ...
+    def predict(self, X: Any) -> Any:
+        """Return one predicted label per row for label-based scoring."""
+        ...
 
 
 def _matrix_values(X: Any) -> npt.NDArray[Any]:
@@ -137,7 +142,7 @@ def _score(
     if isinstance(scoring, str):
         if scoring != "accuracy":
             raise ValueError(
-                f"Unknown scoring {scoring!r}; use 'accuracy' or a callable "
+                f"Unknown scoring {scoring!r}; use 'accuracy', 'neg_log_loss' or a callable "
                 "scoring(y_true, y_pred, sample_weight) -> float."
             )
         hit = (y_true == pred).astype(np.float64)
@@ -148,6 +153,52 @@ def _score(
             return float("nan")
         return float(np.sum(sample_weight * hit) / denominator)
     return float(scoring(y_true, pred, sample_weight))
+
+
+def _evaluate(
+    model: Estimator,
+    X: npt.NDArray[Any],
+    y: npt.NDArray[Any],
+    weights: npt.NDArray[np.float64] | None,
+    scoring: str | Scorer,
+) -> float:
+    if scoring != "neg_log_loss":
+        return _score(scoring, y, model.predict(X), weights)
+
+    predict_proba = getattr(model, "predict_proba", None)
+    classes = np.asarray(getattr(model, "classes_", None))
+    if not callable(predict_proba) or classes.ndim != 1 or classes.size == 0:
+        raise ValueError("neg_log_loss requires an estimator with predict_proba and classes_.")
+    probabilities = np.asarray(predict_proba(X), dtype=np.float64)
+    if probabilities.shape != (len(y), len(classes)) or not np.all(
+        np.isfinite(probabilities) & (probabilities >= 0.0) & (probabilities <= 1.0)
+    ) or not np.allclose(probabilities.sum(axis=1), 1.0):
+        raise ValueError("predict_proba must return one normalized probability row per sample in classes_ order.")
+    # A class absent from the training fold has zero assigned probability.
+    correct = np.sum(probabilities * (y[:, None] == classes[None, :]), axis=1)
+    epsilon = np.finfo(np.float64).eps
+    log_likelihood = np.log(np.clip(correct, epsilon, 1.0 - epsilon))
+    if weights is not None and weights.sum() == 0.0:
+        return float("nan")
+    return float(np.average(log_likelihood, weights=weights))
+
+
+def _fold_weights(
+    weights: npt.NDArray[np.float64] | None,
+    provider: FoldWeights | None,
+    train: npt.NDArray[np.intp],
+    test: npt.NDArray[np.intp],
+) -> tuple[npt.NDArray[np.float64] | None, npt.NDArray[np.float64] | None]:
+    if provider is None:
+        return (None, None) if weights is None else (weights[train], weights[test])
+    train_weights, test_weights = provider(train, test)
+    checked = []
+    for role, value, rows in (("train", train_weights, train), ("test", test_weights, test)):
+        array = None if value is None else _vector_values(value, f"{role} weights", dtype=np.float64)
+        if array is not None and (len(array) != len(rows) or not np.all(np.isfinite(array) & (array >= 0))):
+            raise ValueError(f"fold_sample_weight must return {len(rows)} finite non-negative {role} weights.")
+        checked.append(array)
+    return checked[0], checked[1]
 
 
 def _fit(
@@ -288,9 +339,15 @@ def _mdi_column_stats(
 def mdi_from_matrix(imp: Any, names: Sequence[Any] | None = None) -> pl.DataFrame:
     """Calculate normalized MDI from a (n_trees, n_features) importance matrix.
 
-    Returns a Polars DataFrame with ``feature``, ``mean`` and ``std`` columns.
-    ``std`` is the standard error. Zero and NaN importances are treated as
-    features not drawn by a tree and are excluded from that feature's estimate.
+    Supply numeric impurity decreases with one row per fitted tree. ``names``
+    overrides DataFrame column names or positional array names. Zero and NaN
+    entries are omitted following AFML Snippet 8.2. The remaining feature means
+    and their standard errors are divided by the sum of the feature means.
+
+    Returns ``feature``, ``mean`` and ``std`` as a Polars DataFrame. ``std`` is
+    a standard error across trees. A feature with no drawn value has NaN
+    importance. Invalid shapes, negative decreases and a matrix without any
+    positive importance raise ``ValueError``. MDI describes a fitted ensemble.
     """
     if isinstance(imp, pl.DataFrame):
         if names is None:
@@ -347,15 +404,39 @@ def mda(
     scoring: str | Scorer = "accuracy",
     n_repeats: int = 1,
     seed: int = 0,
+    *,
+    fold_sample_weight: FoldWeights | None = None,
+    relative: bool = False,
 ) -> tuple[npt.NDArray[np.float64], pl.DataFrame]:
-    """Mean decrease accuracy (permutation importance) over a CV splitter.
+    """Measure mean decrease in out-of-sample score after permuting each feature.
 
-    Each test-fold feature is permuted independently. The importance is the
-    baseline score minus the permuted score; positive values mean the feature
-    improves predictive performance.
+    ``model_factory`` returns a fresh estimator for each fold. Supply a Polars
+    DataFrame or two-dimensional array ``X``, row-aligned labels ``y`` and a CV
+    object with ``split(X)``. Each repetition shuffles one feature within the
+    test fold using ``seed``. The trained model and other features stay fixed.
+
+    ``scoring`` accepts ``"accuracy"``, ``"neg_log_loss"`` or a callable taking
+    true labels, predicted labels and weights. Negative log loss uses
+    ``predict_proba`` and ``classes_``. ``relative=True`` requires this scorer
+    and divides each score drop by the permuted loss (AFML Snippet 8.3).
+    Otherwise the drop is in score units. Positive drops favor the feature.
+
+    Supply row-aligned ``sample_weight`` or a ``fold_sample_weight`` callable.
+    The callable receives train and test row positions and returns a pair of
+    weight vectors in those orders. Either vector may be ``None`` for uniform
+    weights. For overlapping labels, compute the train weights from train
+    events only. Both inputs together raise ``ValueError``.
+
+    Returns the full-model baseline scores in fold order and a Polars table
+    ``feature``, ``mean``, ``std``. Repetitions are averaged within each fold.
+    ``std`` is the standard error across folds and is NaN for a single fold.
     """
     if isinstance(n_repeats, (bool, np.bool_)) or not isinstance(n_repeats, (int, np.integer)) or n_repeats < 1:
         raise ValueError(f"n_repeats must be a positive integer, got {n_repeats!r}.")
+    if sample_weight is not None and fold_sample_weight is not None:
+        raise ValueError("Pass either sample_weight or fold_sample_weight.")
+    if relative and scoring != "neg_log_loss":
+        raise ValueError("relative=True requires scoring='neg_log_loss'.")
 
     X_arr, y_arr, w_arr = _check_xy(X, y, sample_weight)
     p = X_arr.shape[1]
@@ -367,12 +448,11 @@ def mda(
     for fold, (train, test) in enumerate(_folds(cv, X, X_arr.shape[0])):
         X_tr, y_tr = _take_rows(X_arr, train), y_arr[train]
         X_te, y_te = _take_rows(X_arr, test), y_arr[test]
-        w_tr = None if w_arr is None else w_arr[train]
-        w_te = None if w_arr is None else w_arr[test]
+        w_tr, w_te = _fold_weights(w_arr, fold_sample_weight, train, test)
         _warn_if_zero_weight(w_te, fold)
 
         model = _fit(model_factory, X_tr, y_tr, w_tr)
-        base = _score(scoring, y_te, model.predict(X_te), w_te)
+        base = _evaluate(model, X_te, y_te, w_te, scoring)
         baseline.append(base)
 
         fold_drop = np.zeros(p, dtype=np.float64)
@@ -380,8 +460,9 @@ def mda(
             for j in range(p):
                 perm = rng.permutation(len(test)).astype(np.intp, copy=False)
                 X_perm = _permute_column(X_te, j, perm)
-                permuted = _score(scoring, y_te, model.predict(X_perm), w_te)
-                fold_drop[j] += base - permuted
+                permuted = _evaluate(model, X_perm, y_te, w_te, scoring)
+                drop = base - permuted
+                fold_drop[j] += drop / -permuted if relative else drop
         drops.append(fold_drop / float(n_repeats))
 
     if not drops:
@@ -396,8 +477,25 @@ def sfi(
     cv: Any,
     sample_weight: Any = None,
     scoring: str | Scorer = "accuracy",
+    *,
+    fold_sample_weight: FoldWeights | None = None,
 ) -> tuple[npt.NDArray[np.float64], pl.DataFrame]:
-    """Single-feature importance: OOS score of a model using one feature at a time."""
+    """Score a separately trained one-feature estimator on each test fold.
+
+    Supply a fresh-estimator factory, a Polars or NumPy feature matrix ``X``,
+    row-aligned labels ``y`` and a CV object with ``split(X)``. Fit a full
+    feature model for the reference score and a separate model per feature
+    on the same train rows. SFI stores each feature's absolute test score.
+
+    ``scoring``, ``sample_weight`` and ``fold_sample_weight`` follow :func:`mda`.
+    Use one weighting input. With ``"neg_log_loss"`` scores closer to zero
+    are better. Probability columns are interpreted through ``classes_``.
+
+    Returns full-model baseline scores and a Polars table with ``feature``,
+    ``mean`` and ``std`` (standard error across folds, NaN for one fold).
+    """
+    if sample_weight is not None and fold_sample_weight is not None:
+        raise ValueError("Pass either sample_weight or fold_sample_weight.")
     X_arr, y_arr, w_arr = _check_xy(X, y, sample_weight)
     p = X_arr.shape[1]
     names = _feature_names(X, p)
@@ -406,20 +504,19 @@ def sfi(
     per_feature: list[npt.NDArray[np.float64]] = []
     for fold, (train, test) in enumerate(_folds(cv, X, X_arr.shape[0])):
         y_tr, y_te = y_arr[train], y_arr[test]
-        w_tr = None if w_arr is None else w_arr[train]
-        w_te = None if w_arr is None else w_arr[test]
+        w_tr, w_te = _fold_weights(w_arr, fold_sample_weight, train, test)
         _warn_if_zero_weight(w_te, fold)
 
         X_tr_all, X_te_all = X_arr[train], X_arr[test]
         full = _fit(model_factory, X_tr_all, y_tr, w_tr)
-        baseline.append(_score(scoring, y_te, full.predict(X_te_all), w_te))
+        baseline.append(_evaluate(full, X_te_all, y_te, w_te, scoring))
 
         row = np.empty(p, dtype=np.float64)
         for j in range(p):
             X_tr_j = _select_column(X_tr_all, j)
             X_te_j = _select_column(X_te_all, j)
             model = _fit(model_factory, X_tr_j, y_tr, w_tr)
-            row[j] = _score(scoring, y_te, model.predict(X_te_j), w_te)
+            row[j] = _evaluate(model, X_te_j, y_te, w_te, scoring)
         per_feature.append(row)
 
     if not per_feature:
@@ -459,6 +556,13 @@ class OrthogonalFeatures:
         self.variance_threshold = float(variance_threshold)
 
     def fit(self, X: Any, y: Any = None) -> OrthogonalFeatures:
+        """Fit scaling and PCA on a finite training matrix and return ``self``.
+
+        ``X`` accepts a 2-D array or numeric Polars DataFrame. At least two
+        rows and a non-constant value range in each column are required.
+        ``y`` is accepted for estimator compatibility. Fit separately inside
+        each training fold when evaluating time-series predictions.
+        """
         arr = _float_values(X)
         if arr.ndim != 2 or arr.shape[1] == 0:
             raise ValueError(f"X must be a non-empty 2-D matrix, got shape {arr.shape}.")
@@ -501,6 +605,12 @@ class OrthogonalFeatures:
         return self
 
     def transform(self, X: Any) -> Any:
+        """Project rows onto the fitted components using the fitted scaling.
+
+        Pass the same number and order of columns as at fit time. Polars input
+        returns a Polars table with ``PC_1`` through ``PC_k``. Array-like input
+        returns an array. An unfitted transform raises ``RuntimeError``.
+        """
         if not hasattr(self, "eigenvectors_"):
             raise RuntimeError("OrthogonalFeatures is not fitted; call fit first.")
         arr = _float_values(X)
@@ -523,6 +633,7 @@ class OrthogonalFeatures:
         return projected
 
     def fit_transform(self, X: Any, y: Any = None) -> Any:
+        """Fit on ``X`` and return the projection of those same training rows."""
         return self.fit(X, y).transform(X)
 
 

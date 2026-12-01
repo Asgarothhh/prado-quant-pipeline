@@ -61,6 +61,13 @@ def _is_datetime_series(series: pl.Series) -> bool:
 
 
 def as_datetime_series(index: pl.Series) -> pl.Series:
+    """Normalize a Polars Object series of Python datetimes when possible.
+
+    Datetime columns are returned as supplied. Object-dtype Python datetimes
+    convert to nanosecond Datetime, retaining nulls and a common timezone when representable.
+    All-aware datetimes with different zones are converted to UTC. Mixed aware
+    and naive datetimes and other unsupported inputs retain their original dtype.
+    """
     if _is_datetime_series(index) or not _holds_datetimes(index):
         return index
 
@@ -116,6 +123,7 @@ def as_datetime_series(index: pl.Series) -> pl.Series:
 
 
 def index_tz(index: pl.Series) -> str | None:
+    """Return the timezone name after :func:`as_datetime_series`, or ``None`` without one."""
     index = as_datetime_series(index)
 
     if _is_datetime_series(index):
@@ -163,7 +171,11 @@ def tz_mismatch_message(
     a_name: str,
     b_name: str
 ) -> str | None:
+    """Explain a mismatch between timezone-aware and timezone-less inputs.
 
+    ``a_name`` and ``b_name`` identify the two series in the message. Matching
+    awareness returns ``None``, including aware series with different timezones.
+    """
     a_tz = index_tz(a)
     b_tz = index_tz(b)
 

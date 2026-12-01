@@ -45,8 +45,7 @@ import numpy as np
 import scipy.cluster.hierarchy as sch
 from scipy.spatial.distance import pdist, squareform
 
-from src.checks import _require_real_values
-from src.jit import jit
+from .jit import jit
 
 __all__ = ["correlation_distance", "distance_of_distances", "quasi_diagonalize", "hrp_weights"]
 
@@ -63,6 +62,14 @@ class _MatrixInfo:
     columns: tuple[str, ...] | None
     asset_col: str | None
     has_asset_col: bool
+
+
+def _require_real_values(name: str, values: np.ndarray) -> None:
+    if values.dtype.kind in "USbcmM" or (
+        values.dtype.kind == "O"
+        and any(isinstance(v, (str, bytes, complex, np.complexfloating, bool, np.bool_)) or v is None for v in values.flat)
+    ):
+        raise ValueError(f"{name} must contain real numbers")
 
 
 def _is_polars_dataframe(value: Any) -> bool:

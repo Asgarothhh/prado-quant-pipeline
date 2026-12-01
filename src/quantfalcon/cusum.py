@@ -2,6 +2,18 @@ from __future__ import annotations
 
 import numpy as np
 import polars as pl
+from numpy.typing import ArrayLike, NDArray
+
+from .bars import (
+    _check_threshold,
+    _float64_column,
+    _refuse_ambiguous_naive_timestamps,
+    _validate_timestamp_series,
+)
+from .jit import jit
+
+__all__ = ["cusum_filter"]
+
 
 @jit
 def _cusum_events(y: NDArray[np.float64], h: float) -> NDArray[np.int64]:

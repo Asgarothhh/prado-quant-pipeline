@@ -1,8 +1,6 @@
-"""Internal implementation of Combinatorial Purged Cross-Validation for Polars.
+"""Combinatorial Purged Cross-Validation for Polars.
 
-Import from the package's public ``quantowl.cv`` API rather than this private
-module.  This module is a splitter + path-map only: it does not calculate
-returns, PnL, or compound backtest paths.
+The splitter returns folds and a path map for assembling out-of-sample results.
 
 The input timeline may be supplied as a Polars DataFrame with an explicit
 ``timestamp`` column, or as an array-like object with positional observations.
@@ -285,9 +283,9 @@ def _end_positions(
             f"t1 precedes the event start for {int(early.sum())} rows; first: {shown}."
         )
 
-    pos = np.searchsorted(x_values, aligned_ends, side="left")
-    end_pos = np.clip(pos, 0, max(n - 1, 0)).astype(np.int64)
-    return np.maximum(end_pos, np.arange(n, dtype=np.int64))
+    # Include starts exactly at the end of a label. A label ending between
+    # observations does not overlap the next observation.
+    return (np.searchsorted(x_values, aligned_ends, side="right") - 1).astype(np.int64)
 
 
 def _make_group_labels(n_samples: int, n_groups: int) -> npt.NDArray[np.int_]:
@@ -364,7 +362,7 @@ class CPCVPaths:
 
 
 class CombinatorialPurgedCV(_Base):
-    """Combinatorial Purged Cross-Validation with forward embargo (AFML ch. 7)."""
+    """Combinatorial Purged Cross-Validation (AFML ch. 12) with purging and embargo (ch. 7)."""
 
     _VALID_ANCHORS = ("label_end", "test_end")
 

@@ -19,8 +19,8 @@ from typing import Any, Callable
 
 import numpy as np
 
-from src.jit import jit
-from src.weights import _concurrency_sweep, _seq_bootstrap_kernel, _span_sums
+from .jit import jit
+from .weights import _concurrency_sweep, _seq_bootstrap_kernel, _span_sums
 
 __all__ = ["run_trials", "random_t1", "bootstrap_uniqueness_trial", "bootstrap_uniqueness_mc"]
 

@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "quantfalcon"
+version = "0.1.0"
+description = "Polars-based tools for financial machine learning and backtesting"
+readme = "README.md"
+requires-python = ">=3.10"
+license-files = ["LICENSE-QuantOwl", "NOTICE_purgedcv_LICENSE.txt"]
+dependencies = [
+    "numpy>=1.26",
+    "polars>=1.30",
+    "numba>=0.60",
+    "scipy>=1.11",
+]
+
+[project.optional-dependencies]
+research = ["scikit-learn>=1.6"]
+plot = ["plotly>=6"]
+test = ["pytest>=8", "scikit-learn>=1.6", "plotly>=6"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["quantfalcon*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

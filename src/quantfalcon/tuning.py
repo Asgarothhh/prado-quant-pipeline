@@ -36,8 +36,8 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 
-from src.fit import fit_model
-from src.feature_importance import _prediction_vector
+from .fit import fit_model
+from .feature_importance import _prediction_vector
 
 __all__ = ["cv_score", "grid_search", "randomized_search", "SearchResult"]
 

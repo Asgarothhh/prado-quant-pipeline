@@ -354,6 +354,10 @@ class PurgedKFold:
         self.t1_end_col = t1_end_col
 
     def get_n_splits(self, X: Any = None, y: Any = None, groups: Any = None) -> int:
+        """Return the configured number of folds.
+
+        ``X``, ``y`` and ``groups`` are optional scikit-learn compatibility arguments.
+        """
         return int(self.n_splits)
 
     def split(

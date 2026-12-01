@@ -31,7 +31,7 @@ import polars as pl
 from numba import prange
 from numpy.typing import ArrayLike, NDArray
 
-from src.jit import jit, pjit
+from .jit import jit, pjit
 
 __all__ = [
     "get_weights",

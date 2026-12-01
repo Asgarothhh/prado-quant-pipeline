@@ -51,8 +51,8 @@ from typing import Callable
 import numpy as np
 import polars as pl
 
-from src.visualization import html_table
-from src.jit import jit
+from .visualization import html_table
+from .jit import jit
 
 __all__ = ["PBOResult", "probability_of_backtest_overfitting"]
 

@@ -1,3 +1,19 @@
+"""Time, activity and information-driven bars from trade rows (AFML ch. 2).
+
+Each constructor takes a non-empty Polars frame with positive finite prices.
+Volume, when supplied, is finite and non-negative in units of the traded asset.
+``timestamp_col`` takes non-null Polars Date or Datetime values. Bars stably
+sort chronological rows and preserve input order within equal timestamps.
+Use timezone-aware Datetime, such as UTC, for feeds with repeated local times
+across a clock change.
+
+Each result contains a bar label followed by :data:`OHLCV_COLUMNS`: open,
+high, low, close, summed volume, summed ``price * volume`` as ``dollar_value``
+in quote units, and the number of input rows as ``ticks``. For event bars the
+label is the closing row's timestamp, or its zero-based ``position`` with
+``timestamp_col=None``. Without timestamps, input row order defines chronology.
+"""
+
 from __future__ import annotations
 
 import math
@@ -8,7 +24,7 @@ import numpy as np
 import polars as pl
 from numpy.typing import ArrayLike, NDArray
 
-from src.jit import jit
+from .jit import jit
 
 
 __all__ = [
@@ -19,7 +35,6 @@ __all__ = [
     "dollar_bars",
     "imbalance_bars",
     "run_bars",
-    "cusum_filter",
 ]
 
 OHLCV_COLUMNS: tuple[str, ...] = (
@@ -416,6 +431,14 @@ def time_bars(
     price_col: str = "price",
     volume_col: str | None = "volume",
 ) -> pl.DataFrame:
+    """Aggregate trades into populated intervals of Polars duration ``freq``.
+
+    Windows are aligned to the calendar grid, exclude their left boundary and
+    include their right boundary. The result uses the right boundary as the
+    label and ends at the last complete boundary within the observed data.
+    Empty windows are omitted. Missing volume produces NaN for ``volume`` and
+    ``dollar_value``. See the module contract for columns and ordering.
+    """
     if not isinstance(freq, str) or not freq:
         raise ValueError("freq must be a non-empty Polars duration string.")
 
@@ -486,6 +509,13 @@ def tick_bars(
     price_col: str = "price",
     volume_col: str | None = "volume",
 ) -> pl.DataFrame:
+    """Close each bar after ``threshold`` trade rows, a positive integer count.
+
+    The incomplete tail is omitted. Each input row counts as one tick, including
+    an aggregated trade row if the feed supplies those. Missing volume produces
+    NaN for ``volume`` and ``dollar_value``. See the module contract for the
+    remaining columns and timestamp or position labels.
+    """
     thr = _check_positive_int(threshold, "threshold")
     labels, p, v = _as_arrays(
         ticks,
@@ -512,6 +542,13 @@ def volume_bars(
     price_col: str = "price",
     volume_col: str = "volume",
 ) -> pl.DataFrame:
+    """Close a bar when running volume reaches the positive finite ``threshold``.
+
+    ``volume_col`` is required and the threshold uses its asset units. A trade
+    that crosses the threshold belongs entirely to that bar. The next trade
+    starts a fresh accumulator and an incomplete tail is omitted. The returned
+    frame follows the module's OHLCV and label contract.
+    """
     thr = _check_threshold(threshold)
     labels, p, v = _as_arrays(
         ticks,
@@ -539,6 +576,14 @@ def dollar_bars(
     price_col: str = "price",
     volume_col: str = "volume",
 ) -> pl.DataFrame:
+    """Close a bar when cumulative ``price * volume`` reaches ``threshold``.
+
+    The required numeric price and volume columns determine turnover, so the
+    positive finite threshold uses the price's quote currency, such as USDT.
+    The crossing trade stays whole, the next trade starts a fresh accumulator
+    and an incomplete tail is omitted. The result follows the module's OHLCV
+    and label contract.
+    """
     thr = _check_threshold(threshold)
     labels, p, v = _as_arrays(
         ticks,
@@ -570,7 +615,22 @@ def imbalance_bars(
     price_col: str = "price",
     volume_col: str | None = "volume",
 ) -> pl.DataFrame:
-    """Build tick, volume, or dollar imbalance bars."""
+    """Close a bar when absolute signed activity reaches its adaptive threshold.
+
+    ``kind`` selects activity per tick: one for ``tick``, trade size for
+    ``volume``, or price times size for ``dollar``. Volume and dollar modes
+    require ``volume_col``. The tick rule takes direction from the price change
+    and carries the last sign through equal prices, starting from ``b0`` (±1).
+
+    ``init_T`` sets the starting expected length. The mean signed activity of
+    the first ``min(init_T, len(ticks))`` rows sets the initial expectation.
+    These rows also build bars, so treat bars that close within that prefix as
+    warm-up in causal work. After each completed bar, ``span_bars`` and
+    ``span_ticks`` control EW means of bar length and signed activity per tick.
+    The expected length times the absolute expected activity sets the next
+    threshold. The incomplete tail is omitted and the result follows the
+    module's OHLCV and label contract.
+    """
     _check_kind(kind)
     init = _check_init_T(init_T)
     alpha_bars = _alpha(span_bars, "span_bars")
@@ -612,6 +672,15 @@ def run_bars(
     price_col: str = "price",
     volume_col: str | None = "volume",
 ) -> pl.DataFrame:
+    """Close a bar when one direction's accumulated activity reaches a threshold.
+
+    Unlike net imbalance, buy and sell magnitudes accumulate separately. The
+    threshold is the expected bar length times the larger expected magnitude
+    per tick. The two expectations include zeros from ticks of the opposite
+    direction. ``kind``, ``init_T``, EW spans and ``b0`` follow
+    :func:`imbalance_bars`, including its prefix initialization. The incomplete
+    tail is omitted and the result follows the module's OHLCV and label contract.
+    """
     _check_kind(kind)
     init = _check_init_T(init_T)
     alpha_bars = _alpha(span_bars, "span_bars")

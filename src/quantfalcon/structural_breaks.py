@@ -467,6 +467,15 @@ def _recursive_residuals(
 
 @dataclass(frozen=True)
 class CusumResult:
+    """Recursive-residual CUSUM output aligned to the input observations.
+
+    ``statistic`` is the cumulative sum of recursive residuals divided by
+    ``sigma``, their root-mean-square in input units. ``z`` also divides by the
+    square root of the number of accumulated residuals. The three arrays
+    ``statistic``, ``z`` and ``residuals`` have NaN in the first ``initial_size``
+    positions used to fit the initial regression.
+    """
+
     statistic: np.ndarray
     z: np.ndarray
     residuals: np.ndarray
@@ -750,6 +759,16 @@ def csw_critical_value(
 
 @dataclass(frozen=True)
 class CSWResult:
+    """Pointwise Chu–Stinchcombe–White statistic, critical value and decision.
+
+    In input row order, ``reject`` is true wherever the finite ``statistic``
+    strictly exceeds its finite ``critical`` value. Unavailable statistics or
+    critical values are NaN. For the supremum test, ``reference`` holds the
+    maximizing zero-based reference positions, with ``-1`` where unavailable.
+    With a fixed reference, ``reference`` is ``None``. Each path is a Polars
+    Series for Polars input and otherwise a NumPy array.
+    """
+
     statistic: Any
     critical: Any
     reject: Any
@@ -2264,6 +2283,15 @@ def chow_dfc(
 
 @dataclass(frozen=True)
 class SDFCResult:
+    """The maximum Chow-type Dickey–Fuller statistic across admissible breaks.
+
+    ``breaks`` lists candidate zero-based break positions in order. ``dfc``
+    contains their corresponding statistics, with NaN where undefined.
+    ``break_index`` identifies the first candidate attaining the maximum over
+    defined statistics. ``statistic`` reports that value, possibly infinite
+    for an exact fit.
+    """
+
     statistic: float
     break_index: int
     breaks: np.ndarray

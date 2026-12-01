@@ -28,7 +28,7 @@ import numpy as np
 import polars as pl
 from scipy.special import ndtr
 
-from src.jit import jit
+from .jit import jit
 
 __all__ = [
     "plug_in_entropy",

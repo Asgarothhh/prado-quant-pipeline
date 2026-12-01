@@ -26,7 +26,7 @@ import polars as pl
 
 from numba import prange
 
-from src.jit import jit
+from .jit import jit
 
 __all__ = [
     "num_co_events",

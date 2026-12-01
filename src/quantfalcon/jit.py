@@ -7,13 +7,14 @@ import numba
 
 F = TypeVar("F", bound=Callable)
 
-_all__ = ["jit", "pjit"]
+__all__ = ["jit", "pjit"]
 
 
 def jit(func: F) -> F:
+    """Decorate a Numba-compatible function for cached nopython execution without the GIL."""
     return numba.njit(cache=True, nogil=True)(func)
 
 
 def pjit(func: F) -> F:
+    """Decorate as :func:`jit` with Numba parallel transforms enabled, including ``prange`` loops."""
     return numba.njit(cache=True, nogil=True, parallel=True)(func)
-    

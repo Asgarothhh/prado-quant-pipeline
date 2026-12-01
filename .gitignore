@@ -3,3 +3,11 @@ data/tmp/
 **/__pycache__/**
 research.ipynb
 data/processed/trades_sorted.parquet
+.venv/
+*.egg-info/
+build/
+dist/
+results/binance/
+results/binance-development/
+AGENTS.md
+.codex/

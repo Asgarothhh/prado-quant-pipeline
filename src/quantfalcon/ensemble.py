@@ -21,8 +21,8 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 
-from src.fit import fit_model
-from src.weights import indicator_matrix, sequential_bootstrap
+from .fit import fit_model
+from .weights import indicator_matrix, sequential_bootstrap
 
 __all__ = ["SequentialBootstrapBagging"]
 
@@ -290,9 +290,19 @@ class SequentialBootstrapBagging:
         self.timestamp_col = timestamp_col
 
     def get_params(self, deep: bool = True) -> dict[str, Any]:
+        """Return a new mapping of constructor parameter names to current values.
+
+        ``deep`` is accepted for the scikit-learn estimator protocol. Both
+        values return the same flat mapping with references to parameter values.
+        """
         return {name: getattr(self, name) for name in self._param_names()}
 
     def set_params(self, **params: Any) -> "SequentialBootstrapBagging":
+        """Set declared constructor parameters and return this estimator.
+
+        Unknown names raise ``ValueError`` before assignments. Use ``fit`` to
+        train an ensemble with the new parameters.
+        """
         valid = self._param_names()
         unknown = [name for name in params if name not in valid]
         if unknown:
@@ -324,6 +334,13 @@ class SequentialBootstrapBagging:
         y: npt.ArrayLike | pl.Series | pl.DataFrame,
         sample_weight: npt.ArrayLike | pl.Series | pl.DataFrame | None = None,
     ) -> float:
+        """Return accuracy on ``X``, optionally weighted by observation.
+
+        Supply one class in ``y`` and, when used, one finite non-negative
+        ``sample_weight`` per row of ``X``. Weights must have a positive sum.
+        Inputs are compared in row order. When both frames supply timestamps,
+        the label or weight timestamps must match those of ``X`` in that order.
+        """
         pred = np.asarray(self.predict(X))
         x_timestamps = (
             X.get_column(self.timestamp_col)
