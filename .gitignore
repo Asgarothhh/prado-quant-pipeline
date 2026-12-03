@@ -1,7 +1,6 @@
 data/raw/
 data/tmp/
 **/__pycache__/**
-research.ipynb
 .venv/
 *.egg-info/
 build/
