@@ -244,6 +244,13 @@ def test_feature_importance_and_search_use_oos_folds():
     result = grid_search(_ThresholdClassifier, {"threshold": [-3, 0, 3]}, X, y, folds)
     assert result.best_params == {"threshold": 0}
     assert result.best_score == 1.0
+    from quantfalcon.tuning import neg_log_loss
+
+    proba_result = grid_search(
+        _ThresholdClassifier, {"threshold": [-3, 0, 3]}, X, y, folds, scoring=neg_log_loss
+    )
+    assert proba_result.best_params == {"threshold": 0}
+    assert proba_result.best_score == pytest.approx(0.0)
     random_result = randomized_search(_ThresholdClassifier, {"threshold": [0]}, 2, X, y, folds)
     assert random_result.results.height == 2
     assert random_result.best_score == 1.0

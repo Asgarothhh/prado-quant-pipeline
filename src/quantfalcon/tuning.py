@@ -10,7 +10,9 @@ there is no timestamp column or when it is intentionally a model feature.
 
 The model protocol is duck-typed: ``model_factory(**params)`` returns a fresh
 object with ``fit(X, y, sample_weight=None)`` and ``predict(X)``. Scoring
-accepts ``scoring(y_true, y_pred, sample_weight) -> float``.
+accepts ``scoring(y_true, y_pred, sample_weight) -> float``. Mark a scorer
+with ``needs_proba=True`` to receive ``predict_proba`` output instead of
+labels; :data:`neg_log_loss` is the AFML meta-labeling default.
 
 Scope
 -----
@@ -39,7 +41,7 @@ import polars as pl
 from .fit import fit_model
 from .feature_importance import _prediction_vector
 
-__all__ = ["cv_score", "grid_search", "randomized_search", "SearchResult"]
+__all__ = ["cv_score", "grid_search", "randomized_search", "SearchResult", "neg_log_loss"]
 
 Scorer = Callable[[npt.NDArray, npt.NDArray, npt.NDArray | None], float]
 
@@ -59,6 +61,38 @@ def _accuracy(
     if total == 0.0:
         return float("nan")
     return float(np.dot(hit, weights) / total)
+
+
+def neg_log_loss(
+    y_true: npt.NDArray,
+    y_proba: npt.NDArray,
+    sample_weight: npt.NDArray | None = None,
+    classes: npt.NDArray | None = None,
+) -> float:
+    """Mean log-likelihood of the true class (higher is better).
+
+    ``y_proba`` is the matrix from ``predict_proba``, columns in ``classes``
+    order. A class missing from the training fold contributes probability 0.
+    """
+    y = np.asarray(y_true)
+    proba = np.asarray(y_proba, dtype=np.float64)
+    if classes is None:
+        raise ValueError("neg_log_loss requires classes from the fitted estimator.")
+    labels = np.asarray(classes)
+    if proba.ndim != 2 or proba.shape[0] != len(y) or proba.shape[1] != len(labels):
+        raise ValueError("y_proba must have shape (n_samples, n_classes).")
+    correct = np.sum(proba * (y[:, None] == labels[None, :]), axis=1)
+    epsilon = np.finfo(np.float64).eps
+    log_likelihood = np.log(np.clip(correct, epsilon, 1.0 - epsilon))
+    if sample_weight is not None:
+        weights = np.asarray(sample_weight, dtype=float)
+        if not np.any(weights):
+            return float("nan")
+        return float(np.average(log_likelihood, weights=weights))
+    return float(np.mean(log_likelihood))
+
+
+neg_log_loss.needs_proba = True  # type: ignore[attr-defined]
 
 
 @dataclass(frozen=True)
@@ -278,7 +312,6 @@ def _score_splits(
         w_train = None if weights is None else weights[train_idx]
         fit_model(model, Xa[train_idx], ya[train_idx], w_train)
 
-        predictions = model.predict(Xa[test_idx])
         w_test = None if weights is None else weights[test_idx]
         if w_test is not None and not np.any(w_test):
             warnings.warn(
@@ -286,7 +319,18 @@ def _score_splits(
                 UserWarning,
                 stacklevel=3,
             )
-        scores.append(_fold_score(score_fn(ya[test_idx], predictions, w_test), fold))
+        if getattr(score_fn, "needs_proba", False):
+            predict_proba = getattr(model, "predict_proba", None)
+            classes = getattr(model, "classes_", None)
+            if not callable(predict_proba) or classes is None:
+                raise ValueError("this scorer requires an estimator with predict_proba and classes_.")
+            proba = predict_proba(Xa[test_idx])
+            scores.append(
+                _fold_score(score_fn(ya[test_idx], proba, w_test, classes=np.asarray(classes)), fold)
+            )
+        else:
+            predictions = model.predict(Xa[test_idx])
+            scores.append(_fold_score(score_fn(ya[test_idx], predictions, w_test), fold))
 
     score_array = np.asarray(scores, dtype=float)
     if score_array.size == 0:
